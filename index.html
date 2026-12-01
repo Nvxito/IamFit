@@ -257,16 +257,57 @@ const stat=(l,v,s)=>`<div class="stat"><span>${l}</span><b>${v}</b><span>${s||''
 const bmiCat=b=>b<18.5?'Bajo peso':b<25?'Normal':b<30?'Sobrepeso':'Obesidad';
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',3200)}
 
-/* composición corporal: IMC, % grasa (manual o estimado Navy), masa grasa/magra, ICC */
+/* composición corporal: Jackson-Pollock 7 + Siri, Navy de respaldo, masa grasa/magra e ICC */
+const FOLD_KEYS=['sfChest','sfAxilla','sfTriceps','sfSubscapular','sfAbdomen','sfSuprailiac','sfThigh'];
+const FOLD_LABELS=['Pecho','Axilar medio','Tríceps','Subescapular','Abdominal','Suprailíaco','Muslo'];
+function jp7(m,c){
+ const vals=FOLD_KEYS.map(k=>num(m[k]));
+ if(vals.some(v=>v==null||v<=0))return null;
+ const age=getAge(c);if(!age)return{incompleteAge:true,sum:vals.reduce((a,b)=>a+b,0)};
+ const sum=vals.reduce((a,b)=>a+b,0),sq=sum*sum;
+ const density=c.sex==='F'
+  ?1.097-(0.00046971*sum)+(0.00000056*sq)-(0.00012828*age)
+  :1.112-(0.00043499*sum)+(0.00000055*sq)-(0.00028826*age);
+ const supported=c.sex==='F'?(age>=18&&age<=55):(age>=18&&age<=61);
+ if(!isFinite(density)||density<=0)return{sum,density:null,invalid:true};
+ return{sum,density,fat:495/density-450,age,supported,method:'Jackson-Pollock 7 + Siri'};
+}
+/* Clasificación orientativa según la tabla de rangos entregada para IamFit. */
+function fatCategory(fat,c){
+ const age=getAge(c);if(fat==null||!age)return null;
+ const bands=[19,25,30,35,40,45,50,55,60];
+ const idx=age>=60?8:bands.findIndex((v,i)=>age>=v&&age<(bands[i+1]||999));
+ if(idx<0)return null;
+ const female=c.sex==='F';
+ const rows=female?[
+  [8,12,15,20,25,30],[8,12,16,21,26,31],[8,12,17,22,27,32],[8,12,19,23,28,33],
+  [8,12,21,24,29,34],[8,null,23,26,31,36],[8,null,25,28,33,37],[8,null,26,29,34,38],[8,null,27,30,35,39]
+ ]:[
+  [3,6,9,14,19,23],[3,6,10,16,20,24],[3,6,11,17,21,25],[3,6,12,18,22,26],
+  [3,6,13,19,23,27],[3,null,15,21,25,28],[3,null,17,23,26,29],[3,null,19,24,28,30],[3,null,20,25,29,31]
+ ];
+ const [essential,competition,excellent,good,average,overweight]=rows[idx];
+ if(fat<=essential)return'Esencial';
+ if(competition!=null&&fat<=competition)return'Competición';
+ if(fat<=excellent)return'Excelente';
+ if(fat<=good)return'Bueno';
+ if(fat<=average)return'Promedio';
+ if(fat<=overweight)return'Sobrepeso';
+ return'Obesidad';
+}
 function bodyCalc(m,c){
- const o={};const h=num(c.height),w=m.weight;
+ const o={};const h=num(c.height),w=m.weight,fold=jp7(m,c);
  if(w&&h)o.bmi=w/((h/100)**2);
  let fat=m.fat!=null?m.fat:null,est=false;
- if(fat==null&&h){const n=m.neck,wa=m.waist,hi=m.hip;
+ if(fat==null&&fold&&!fold.incompleteAge&&!fold.invalid){
+  if(fold.supported){fat=fold.fat;est=true;o.density=fold.density;o.sum7=fold.sum;o.method=fold.method;o.rangeSupported=true}
+  else{o.foldAgeWarning=true;o.sum7=fold.sum}
+ }
+ if(fat==null&&!fold&&h){const n=m.neck,wa=m.waist,hi=m.hip;
   if(c.sex==='F'){if(n&&wa&&hi&&(wa+hi-n)>0)fat=495/(1.29579-0.35004*Math.log10(wa+hi-n)+0.221*Math.log10(h))-450}
   else{if(n&&wa&&wa>n)fat=495/(1.0324-0.19077*Math.log10(wa-n)+0.15456*Math.log10(h))-450}
-  if(fat!=null)est=true}
- if(fat!=null&&isFinite(fat)&&fat>1&&fat<65&&w){o.fat=fat;o.est=est;o.fatKg=w*fat/100;o.lean=w-o.fatKg}
+  if(fat!=null){est=true;o.method='Navy'}}
+ if(fat!=null&&isFinite(fat)&&fat>1&&fat<65&&w){o.fat=fat;o.est=est;o.fatKg=w*fat/100;o.lean=w-o.fatKg;o.category=fatCategory(fat,c)}
  if(m.waist&&m.hip)o.whr=m.waist/m.hip;
  return o}
 const METS={weight:['Peso','kg'],fat:['% grasa','%'],lean:['Masa magra','kg'],fatKg:['Masa grasa','kg'],neck:['Cuello','cm'],chest:['Pecho','cm'],waist:['Cintura','cm'],hip:['Cadera','cm'],arm:['Brazo','cm'],thigh:['Muslo','cm'],calf:['Pantorrilla','cm']};
@@ -451,11 +492,13 @@ function pMeasures(c){
  if(!num(c.height))h+=`<div class="card warn">Falta la <b>estatura</b> de ${esc(c.name)} para calcular IMC y % de grasa. <button class="btn s" data-a="editClient" data-id="${c.id}">Completar perfil</button></div>`;
  const fld=(n,l,x='')=>`<div class="f" style="min-width:105px"><label>${l}</label><input name="${n}" inputmode="decimal" ${x}></div>`;
  h+=`<div class="card"><h3>Nueva medición</h3><form data-f="measure" class="row">
- <div class="f" style="min-width:105px"><label>Fecha</label><input type="date" name="date" value="${td()}"></div>${fld('weight','Peso (kg) *','required')}${fld('fat','% grasa')}${fld('neck','Cuello (cm)')}${fld('chest','Pecho (cm)')}${fld('waist','Cintura (cm)')}${fld('hip','Cadera (cm)')}${fld('arm','Brazo (cm)')}${fld('thigh','Muslo (cm)')}${fld('calf','Pantorrilla (cm)')}
+ <div class="f" style="min-width:105px"><label>Fecha</label><input type="date" name="date" value="${td()}"></div>${fld('weight','Peso (kg) *','required')}${fld('fat','% grasa manual (opcional)')}${fld('neck','Cuello (cm)')}${fld('chest','Pecho (cm)')}${fld('waist','Cintura (cm)')}${fld('hip','Cadera (cm)')}${fld('arm','Brazo (cm)')}${fld('thigh','Muslo (cm)')}${fld('calf','Pantorrilla (cm)')}
+ <div class="f" style="flex-basis:100%;border-top:1px solid var(--bd);padding-top:12px"><h3 style="margin-bottom:4px">Pliegues cutáneos · Jackson-Pollock 7</h3><p class="mut small">Ingresa los siete pliegues en milímetros (mm). El sexo y la edad se toman automáticamente del perfil del alumno.</p></div>
+ ${fld('sfChest','Pecho (mm)')}${fld('sfAxilla','Axilar medio (mm)')}${fld('sfTriceps','Tríceps (mm)')}${fld('sfSubscapular','Subescapular (mm)')}${fld('sfAbdomen','Abdominal (mm)')}${fld('sfSuprailiac','Suprailíaco (mm)')}${fld('sfThigh','Muslo (mm)')}
  <div class="f" style="flex-basis:100%"><label>Notas</label><input name="notes"></div><button class="btn p">Guardar medición</button></form>
- <p class="mut small" style="margin-bottom:0">Si dejas el % de grasa vacío, se estima con el método Navy (cuello + cintura; en mujeres también cadera). Es una estimación, no reemplaza una medición con pliegues o bioimpedancia.</p></div>`;
+ <p class="mut small" style="margin-bottom:0">Al completar los siete pliegues, IamFit calcula densidad corporal y % graso con Siri. Si no ingresas pliegues, conserva el cálculo Navy cuando hay perímetros disponibles. El % manual tiene prioridad.</p></div>`;
  if(last){const b=bodyCalc(last,c),d=prev?last.weight-prev.weight:null;
-  h+=`<div class="card"><h3>Última medición · ${fd(last.date)}</h3><div class="grid">${stat('Peso',r1(last.weight)+' kg',d==null?'':`${d>0?'+':''}${r1(d)} kg vs anterior`)}${b.bmi?stat('IMC',r1(b.bmi),bmiCat(b.bmi)):''}${b.fat!=null?stat('% grasa',r1(b.fat)+' %',b.est?'estimado (Navy)':'medido'):''}${b.lean!=null?stat('Masa magra',r1(b.lean)+' kg'):''}${b.fatKg!=null?stat('Masa grasa',r1(b.fatKg)+' kg'):''}${b.whr?stat('Cintura/cadera',r1(b.whr,2)):''}</div></div>`;
+  h+=`<div class="card"><h3>Última medición · ${fd(last.date)}</h3><div class="grid">${stat('Peso',r1(last.weight)+' kg',d==null?'':`${d>0?'+':''}${r1(d)} kg vs anterior`)}${b.bmi?stat('IMC',r1(b.bmi),bmiCat(b.bmi)):''}${b.fat!=null?stat('% grasa',r1(b.fat)+' %',b.method==='Jackson-Pollock 7 + Siri'?'Jackson-Pollock 7 + Siri':b.est?'estimado (Navy)':'medido'):''}${b.density?stat('Densidad corporal',r1(b.density,4)+' g/cm³','Jackson-Pollock 7'):''}${b.sum7?stat('Suma de 7 pliegues',r1(b.sum7)+' mm'):''}${b.category?stat('Clasificación',b.category,'según tabla IamFit'):''}${b.lean!=null?stat('Masa magra',r1(b.lean)+' kg'):''}${b.fatKg!=null?stat('Masa grasa',r1(b.fatKg)+' kg'):''}${b.whr?stat('Cintura/cadera',r1(b.whr,2)):''}</div>${b.foldAgeWarning?'<p class="mut small">El protocolo JP7 se ha publicado para edades de 18–61 años en hombres y 18–55 en mujeres. Esta estimación queda fuera del rango de referencia y no se calcula.</p>':''}${b.fat!=null&&b.category?'<p class="mut small">Clasificación orientativa basada en la tabla de rangos proporcionada. No es un diagnóstico clínico.</p>':''}</div>`;
   h+=`<div class="card"><div class="row c"><h3 style="margin:0">Evolución</h3><span class="grow"></span><select data-c="met" style="width:auto">${Object.entries(METS).map(([k,v])=>`<option value="${k}" ${MET===k?'selected':''}>${v[0]}</option>`).join('')}</select></div>
   ${chart(ms.map(m=>({d:m.date,y:mv(m,MET,c)})),{unit:METS[MET][1]})}</div>`;
   h+=`<div class="card" style="overflow-x:auto"><h3>Registro</h3><table><tr><th>Fecha</th><th>Peso</th><th>% grasa</th><th>Cintura</th><th>Cadera</th><th>Brazo</th><th>Muslo</th><th></th></tr>${ms.slice().reverse().map(m=>{const b=bodyCalc(m,c);return`<tr><td>${fd(m.date)}</td><td>${r1(m.weight)}</td><td>${b.fat!=null?r1(b.fat)+(b.est?'*':''):'—'}</td><td>${r1(m.waist)}</td><td>${r1(m.hip)}</td><td>${r1(m.arm)}</td><td>${r1(m.thigh)}</td><td style="text-align:right"><button class="btn s d" data-a="delMeasure" data-id="${m.id}">✕</button></td></tr>`}).join('')}</table><p class="mut small" style="margin-bottom:0">* % de grasa estimado</p></div>`}
@@ -689,10 +732,13 @@ const CH={
   rd.readAsText(f)}
 };
 const F={
- measure:f=>{const g=n=>num(f.elements[n].value),w=g('weight');
-  if(!w){toast('Ingresa el peso');return}
-  S.measures.push({id:uid(),clientId:S.active,date:f.elements.date.value||td(),weight:w,fat:g('fat'),neck:g('neck'),chest:g('chest'),waist:g('waist'),hip:g('hip'),arm:g('arm'),thigh:g('thigh'),calf:g('calf'),notes:f.elements.notes.value.trim()});
-  save();toast('Medición guardada');render()},
+ measure:f=>{const g=n=>num(f.elements[n].value),w=g('weight'),folds=FOLD_KEYS.map(k=>g(k)),hasSome=folds.some(v=>v!=null),hasAll=folds.every(v=>v!=null&&v>0);
+  if(!w||w<=0){toast('Ingresa un peso válido');return}
+  if(hasSome&&!hasAll){toast('Completa los 7 pliegues en mm o déjalos todos vacíos');return}
+  if(hasAll&&!getAge(C())){toast('Completa la fecha de nacimiento del alumno para calcular JP7');return}
+  const m={id:uid(),clientId:S.active,date:f.elements.date.value||td(),weight:w,fat:g('fat'),neck:g('neck'),chest:g('chest'),waist:g('waist'),hip:g('hip'),arm:g('arm'),thigh:g('thigh'),calf:g('calf'),notes:f.elements.notes.value.trim()};
+  FOLD_KEYS.forEach(k=>m[k]=g(k));
+  S.measures.push(m);save();toast('Medición guardada');render()},
  exercise:f=>{const n=f.elements.name.value.trim();if(!n)return;
   S.exercises.push({id:'c'+uid(),name:n,group:f.elements.group.value,type:f.elements.type.value,custom:true});
   save();toast('Ejercicio creado');render()},
