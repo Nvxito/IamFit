@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#2456d6">
     <title>IAMFIT · Centro de entrenamiento</title>
+    <link rel="icon" type="image/webp" href="assets/img/logo-iamfit.webp">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
@@ -1143,6 +1144,20 @@
             .admin-footer-version {
                 display: none;
             }
+        }
+        #side .brand {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 15px 10px;
+            margin-bottom: 15px;
+        }
+
+        #side .brand img {
+            width: 180px;
+            max-width: 100%;
+            height: auto;
+            object-fit: contain;
         }
 
 
@@ -2376,9 +2391,16 @@
         }
 
         $('#side').innerHTML =
-            `<div class="brand">${brand}</div>` +
+            `<div class="brand">
+        <img src="assets/img/logo-iamfit.webp" alt="IamFit">
+    </div>` +
+
             menuActual.map(([k,l]) =>
-                `<button data-a="tab" data-k="${k}" class="${S.tab === k ? 'on' : ''}">${ic(k)}<span>${l}</span></button>`
+                `<button data-a="tab" data-k="${k}" class="${S.tab === k ? 'on' : ''}">
+            ${ic(k)}
+            <span>${l}</span>
+        </button>`
+            ).join('');
             ).join('') +
             `<button data-a="logout" class="btn" style="margin:15px;">Cerrar sesión</button>`;
 
